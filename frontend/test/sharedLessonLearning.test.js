@@ -17,6 +17,7 @@ function setup(load = async id => ({ id: Number(id), unitId: 4, type: 'WORD', na
     useSafeBack: () => ({ safeBack: target => events.push(['back', target]) }),
     getLessonById: load, recordWrongAnswer: async data => events.push(['wrong', data]),
     stopActiveTts() {}, setLearningContext: (id, index) => ctx.push([id, index]), clearLearningContext: () => ctx.push(null),
+    triggerCompanionReaction() {},
     useLessonBookmark: () => () => {}, useStudyTimer() {},
     useLearningAttempts: () => ({ recordAttempt: data => events.push(['answer', data]) }),
     scorePronunciation: async () => ({ score: 80 }),

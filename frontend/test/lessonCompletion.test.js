@@ -16,7 +16,8 @@ function setup(completeLesson, continuous = false) {
     .replace(/^import .*\n/gm, '').replace('export function', 'function')
   const factory = runInNewContext(`${source}\nuseLessonCompletion`, { completeLesson,
     getLessonsByUnit: async () => [], getUnitsByTheme: async () => [],
-    findNextReadingLesson: async () => null, buildThemeDestination, isUnauthorized, console: { error() {} } })
+    findNextReadingLesson: async () => null, buildThemeDestination, isUnauthorized,
+    triggerCompanionReaction() {}, console: { error() {} } })
   return { state, ...factory(state) }
 }
 

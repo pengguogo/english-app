@@ -4,6 +4,7 @@ import { completeLesson, getUnitProgress } from '../api/progress'
 import { nextUnfinished, quizScore, readBookmark, writeBookmark } from '../utils/picturebookProgress'
 import { stopActiveTts } from './useTts'
 import { isUnauthorized } from '../utils/authError'
+import { triggerCompanionReaction } from '../stores/learningContext'
 
 export function usePicturebookJourney(route) {
   const lessons = ref([])
@@ -118,6 +119,7 @@ export function usePicturebookJourney(route) {
       bookmark()
       arrival.value = true
       reviewing.value = false
+      triggerCompanionReaction('celebrate', '小火车到站啦！')
     } catch { if (version === loadVersion) saveError.value = '车票还没保存成功，请点“重试保存”。' }
     finally { saving.value = false }
   }

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BackBar from '../components/BackBar.vue'
 import AppButton from '../components/AppButton.vue'
@@ -29,7 +29,8 @@ async function reportArrival() {
   sendingReturn.value = true
   returnError.value = ''
   try {
-    const screen = await advanceJourney('RETURN', route.query.guide)
+    const topic = typeof route.query.topic === 'string' ? route.query.topic : undefined
+    const screen = await advanceJourney('RETURN', route.query.guide, undefined, topic)
     returned.value = screen?.step === 'RECAP' || screen?.step === 'DONE'
     if (!returned.value && screen?.step === 'BOOK') returnError.value = '还没把到站结果交给豆豆，再试一次。'
   } catch {
@@ -43,11 +44,9 @@ async function backToGuide() {
   await reportArrival()
   if (!returnError.value) router.push({
     name: 'home',
-    query: { from: 'picturebook', 'pet-preview': route.query['pet-preview'] }
+    query: { from: returned.value ? 'picturebook' : undefined, 'pet-preview': route.query['pet-preview'] }
   })
 }
-
-watch(arrival, (arrived) => { if (arrived) void reportArrival() })
 
 function next() { index.value < lesson.value.content.items.length - 1 ? move(1) : finish() }
 const bookTitle = computed(() => lessons.value[0]?.content.bookTitle || '绘本小火车')

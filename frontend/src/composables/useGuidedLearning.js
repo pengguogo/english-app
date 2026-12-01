@@ -45,7 +45,7 @@ export function useGuidedLearning() {
     reactionTimer = setTimeout(() => { reaction.value = '' }, 1500)
   }
 
-  async function act(action, option) {
+  async function act(action, option, topic) {
     if (loading.value || pending.value) return
     pending.value = true
     error.value = ''
@@ -54,9 +54,13 @@ export function useGuidedLearning() {
     reaction.value = ''
     try {
       const previous = screen.value
-      const next = await advanceJourney(action, previous?.revision, option)
+      const next = await advanceJourney(action, previous?.revision, option, topic)
       if (disposed) return
       screen.value = next
+      if (action === 'SELECT' && next?.topic !== topic) {
+        error.value = '学习进度刚刚更新了，再选一次任务。'
+        return
+      }
       if (action === 'ANSWER' && next && (next.revision !== previous?.revision || next.feedback)) {
         react(['BOOK', 'DONE'].includes(next.step) ? 'cheer' : 'hint')
       }

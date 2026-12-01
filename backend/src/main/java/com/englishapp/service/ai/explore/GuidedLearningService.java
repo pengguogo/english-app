@@ -29,16 +29,17 @@ public class GuidedLearningService {
         this.records = records;
     }
 
-    public enum Action { START, NEXT, ANSWER, RETURN }
+    public enum Action { START, SELECT, NEXT, ANSWER, RETURN }
+    public enum Step { INTRO, QUESTION, HINT, BOOK, RECAP, DONE }
 
     public record Turn(Action action, UUID revision, String option) { }
 
-    public record Run(Integer childId, Long recordingFamily, TrainGuide step, UUID revision,
+    public record Run(Integer childId, Long recordingFamily, GuidedTopic topic, Step step, UUID revision,
                       Long recordId, Book book, String feedback) implements Serializable { }
 
     public record Book(int unitId, int lessonId, LocalDateTime previousCompletion, boolean guestReviewed) implements Serializable { }
 
-    public record Screen(TrainGuide step, UUID revision, String title, String speech,
+    public record Screen(GuidedTopic topic, Step step, UUID revision, int lessonId, String title, String speech,
                          String image, List<Option> options, String feedback, BookLink book) { }
 
     public record BookLink(int unitId, int lessonId) { }
@@ -46,16 +47,20 @@ public class GuidedLearningService {
     /** 旧页面的重复提交只返回当前状态，不再次答题或完成活动。 */
     @Transactional
     public Run advance(Run run, Turn turn, Integer childId, Long recordingFamily) {
-        if (turn.action() == Action.START && (run == null || run.step == TrainGuide.DONE && matches(run, turn))) {
-            return move(null, TrainGuide.INTRO, childId, recordingFamily, null, null);
+        if (turn.action() == Action.START && (run == null || run.step == Step.DONE && matches(run, turn))) {
+            return start(run == null ? GuidedTopic.TRAIN : run.topic, childId, recordingFamily);
         }
         if (run == null || !matches(run, turn)) return run;
         return switch (turn.action()) {
-            case START -> run;
-            case NEXT -> run.step == TrainGuide.INTRO ? enterQuestion(run, TrainGuide.QUESTION) : run;
+            case START, SELECT -> run;
+            case NEXT -> run.step == Step.INTRO ? enterQuestion(run, Step.QUESTION) : run;
             case ANSWER -> answer(run, turn.option());
-            case RETURN -> run.step == TrainGuide.BOOK && bookCompleted(run) ? enterQuestion(run, TrainGuide.RECAP) : run;
+            case RETURN -> run.step == Step.BOOK && bookCompleted(run) ? enterQuestion(run, Step.RECAP) : run;
         };
+    }
+
+    public Run start(GuidedTopic topic, Integer childId, Long recordingFamily) {
+        return new Run(childId, recordingFamily, topic, Step.INTRO, UUID.randomUUID(), null, findBook(topic), null);
     }
 
     private static boolean matches(Run run, Turn turn) {
@@ -63,49 +68,53 @@ public class GuidedLearningService {
     }
 
     private Run answer(Run run, String option) {
-        TrainGuide.Question question = run.step.question;
-        if (question == null || question.options().stream().noneMatch(o -> o.id().equals(option))) return run;
-        boolean correct = question.correct().equals(option);
+        var scene = run.topic.scene(run.step);
+        if (scene.options().stream().noneMatch(o -> o.id().equals(option))) return run;
+        boolean correct = scene.correct().equals(option);
         if (run.recordId != null) {
             records.recordAnswer(run.childId, run.recordId, run.revision.toString(), option, correct);
         }
         return switch (run.step) {
-            case QUESTION -> correct ? toBook(run) : enterQuestion(run, TrainGuide.HINT);
-            case HINT -> correct ? toBook(run) : retry(run, "再看看图，从最前面开始找。");
-            case RECAP -> correct ? move(run, TrainGuide.DONE, run.childId, run.recordingFamily, run.book, null)
-                    : retry(run, "想一想，哪样东西能让苹果一路凉凉的？");
+            case QUESTION -> correct ? toBook(run) : enterQuestion(run, Step.HINT);
+            case HINT -> correct ? toBook(run) : retry(run, run.topic.retryHint);
+            case RECAP -> correct ? move(run, Step.DONE, run.book) : retry(run, run.topic.retryRecap);
             default -> run;
         };
     }
 
-    private Run enterQuestion(Run run, TrainGuide step) {
-        Run next = move(run, step, run.childId, run.recordingFamily, run.book, null);
+    private Run enterQuestion(Run run, Step step) {
+        Run next = move(run, step, run.book);
         if (run.recordingFamily == null) return next;
         // 使用现有课程学习项的主题与复习建议，固定引导内容不调用模型。
-        int itemIndex = step == TrainGuide.RECAP ? 2 : 0;
-        var response = new AgentChatResponseDTO(AgentChatResponseDTO.Type.EXPLAIN, step.speech,
-                new Explain(step.title, step.speech, step.image, AgentChatResponseDTO.Source.LESSON, 44, itemIndex),
-                new Quiz(step.title, step.question.options(), next.revision.toString()), List.of(), List.of(), null, false);
+        var scene = run.topic.scene(step);
+        int lessonId = run.topic == GuidedTopic.TRAIN ? 44 : run.book.lessonId;
+        var response = new AgentChatResponseDTO(AgentChatResponseDTO.Type.EXPLAIN, scene.speech(),
+                new Explain(scene.title(), scene.speech(), run.topic.image(scene), AgentChatResponseDTO.Source.LESSON,
+                        lessonId, scene.itemIndex()),
+                new Quiz(scene.title(), scene.options(), next.revision.toString()), List.of(), List.of(), null, false);
         Long id = records.recordChat(run.recordingFamily, run.childId, run.recordId,
-                step == TrainGuide.RECAP ? "回到豆豆，复习火车" : "参加火车探险", 44, response);
-        return new Run(next.childId, next.recordingFamily, next.step, next.revision, id, next.book, next.feedback);
+                (step == Step.RECAP ? "回到豆豆，复习" : "参加") + run.topic.title, lessonId, response);
+        return new Run(next.childId, next.recordingFamily, next.topic, next.step, next.revision, id, next.book, next.feedback);
+    }
+
+    private Book findBook(GuidedTopic topic) {
+        return jdbc.queryForObject("""
+                SELECT u.id AS unit_id, l.id AS lesson_id FROM lesson l JOIN unit u ON u.id = l.unit_id
+                JOIN theme t ON t.id = u.theme_id
+                WHERE t.name = '绘本小火车' AND u.name = ?
+                  AND l.sort_order = 1 AND l.type = 'READING'
+                """, (rs, row) -> new Book(rs.getInt("unit_id"), rs.getInt("lesson_id"), null, false), topic.bookTitle);
     }
 
     private Run toBook(Run run) {
-        Book book = jdbc.queryForObject("""
-                SELECT u.id AS unit_id, l.id AS lesson_id FROM lesson l JOIN unit u ON u.id = l.unit_id
-                JOIN theme t ON t.id = u.theme_id
-                WHERE t.name = '绘本小火车' AND u.name = '苹果坐上小火车'
-                  AND l.sort_order = 1 AND l.type = 'READING'
-                """, (rs, row) -> new Book(rs.getInt("unit_id"), rs.getInt("lesson_id"), null, false));
+        Book book = run.book;
         var previous = completion(run.childId, book.lessonId);
-        return move(run, TrainGuide.BOOK, run.childId, run.recordingFamily,
-                new Book(book.unitId, book.lessonId, previous, false), null);
+        return move(run, Step.BOOK, new Book(book.unitId, book.lessonId, previous, false));
     }
 
     public static Run confirmGuestReview(Run run, int lessonId) {
-        if (run == null || run.childId != null || run.step != TrainGuide.BOOK || run.book.lessonId != lessonId) return run;
-        return new Run(run.childId, run.recordingFamily, run.step, run.revision, run.recordId,
+        if (run == null || run.childId != null || run.step != Step.BOOK || run.book.lessonId != lessonId) return run;
+        return new Run(run.childId, run.recordingFamily, run.topic, run.step, run.revision, run.recordId,
                 new Book(run.book.unitId, lessonId, null, true), run.feedback);
     }
 
@@ -122,20 +131,20 @@ public class GuidedLearningService {
                 .map(UserProgress::getCompletedAt).orElse(null);
     }
 
-    private static Run move(Run run, TrainGuide step, Integer childId, Long recordingFamily, Book book, String feedback) {
-        return new Run(childId, recordingFamily, step, UUID.randomUUID(), run == null ? null : run.recordId, book, feedback);
+    private static Run move(Run run, Step step, Book book) {
+        return new Run(run.childId, run.recordingFamily, run.topic, step, UUID.randomUUID(), run.recordId, book, null);
     }
 
     private static Run retry(Run run, String feedback) {
         // 同一道题保留记录键，修正答案也只记录第一次作答。
-        return new Run(run.childId, run.recordingFamily, run.step, run.revision, run.recordId, run.book, feedback);
+        return new Run(run.childId, run.recordingFamily, run.topic, run.step, run.revision, run.recordId, run.book, feedback);
     }
 
     public Screen screen(Run run) {
         if (run == null) return null;
-        TrainGuide step = run.step;
-        var book = step == TrainGuide.BOOK ? new BookLink(run.book.unitId, run.book.lessonId) : null;
-        return new Screen(step, run.revision, step.title, step.speech, step.image,
-                step.question == null ? List.of() : step.question.options(), run.feedback, book);
+        var scene = run.topic.scene(run.step);
+        var book = run.step == Step.BOOK ? new BookLink(run.book.unitId, run.book.lessonId) : null;
+        return new Screen(run.topic, run.step, run.revision, run.book.lessonId, scene.title(), scene.speech(), run.topic.image(scene),
+                scene.options(), run.feedback, book);
     }
 }

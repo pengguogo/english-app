@@ -11,6 +11,8 @@ import CompanionCandidateCard from '../components/companion/CompanionCandidateCa
 import { useAuthStore } from '../stores/auth'
 import { useCompanion } from '../composables/useCompanion'
 import { useGuidedLearning } from '../composables/useGuidedLearning'
+import { useStudyTimer } from '../composables/useStudyTimer'
+import { guidedTopics, matchGuidedTopic } from '../utils/guidedTopics'
 
 const trainCover = '/images/story/railway-logistics-06.jpg'
 const router = useRouter()
@@ -20,6 +22,8 @@ const auth = useAuthStore()
 const showGuide = ref(true)
 const guide = useGuidedLearning()
 const { screen, loading, pending, error, audioError, playing, reaction } = guide
+useStudyTimer(computed(() => showGuide.value && !loading.value && !!screen.value && screen.value.step !== 'DONE'),
+  computed(() => screen.value?.lessonId))
 const companion = useCompanion({ auth, router, onIntent: handleIntent })
 const { result, quiz, phase, mouseState, canReplay, topics } = companion
 const awaitingSpeech = computed(() => ['openingMic', 'recognizing', 'thinking'].includes(phase.value))
@@ -40,6 +44,8 @@ const portraitState = computed(() => {
 })
 const chatError = companion.error
 const parentRoute = computed(() => auth.hasChild ? '/parent-center' : auth.loggedIn ? '/choose-child' : '/login')
+const showFeaturedTask = computed(() => !loading.value && !result.value && !awaitingSpeech.value && !error.value
+  && (!screen.value || !showGuide.value))
 
 function handleIntent(text) {
   const normalized = text.trim().replace(/[？?。！!，,\s]/g, '')
@@ -50,26 +56,27 @@ function handleIntent(text) {
     void guide.act('ANSWER', option.id)
     return true
   }
-  if (!/^(豆豆)?(我想|我想要|想|我要|可以|我们|一起|请)?(看|听|学|了解|去看|去学|找|讲|探索|开始)?(一下|一看|一听|关于)?(小?火车)(的?探险|的?故事)?(吗|吧|呀|啦)?$/.test(normalized)) {
+  const topic = matchGuidedTopic(normalized)
+  if (!topic) {
     showGuide.value = false
     return false
   }
-  startTrain()
+  selectTopic(topic)
   return true
 }
 
-function startTrain() {
+function selectTopic(topic) {
   showGuide.value = true
-  if (screen.value && screen.value.step !== 'DONE') {
+  if (screen.value?.topic === topic) {
     void guide.listen()
     return
   }
-  void guide.act('START')
+  void guide.act('SELECT', undefined, topic)
 }
 
-function chooseTrain() {
+function chooseTopic(topic) {
   companion.closePanel()
-  startTrain()
+  selectTopic(topic)
 }
 
 function send(text) {
@@ -88,7 +95,7 @@ function openBook() {
   guide.stop()
   router.push({ name: 'picturebook', params: { unitId: book.unitId },
     query: {
-      lesson: book.lessonId, guide: screen.value.revision,
+      lesson: book.lessonId, guide: screen.value.revision, topic: screen.value.topic,
       'pet-preview': petPreview.value ? '1' : undefined
     } })
 }
@@ -132,15 +139,15 @@ onBeforeUnmount(companion.closePanel)
     <GuidedStep v-if="screen && showGuide" :screen="screen" :pending="pending || inputLocked" :playing="playing"
       :audio-error="audioError" @act="guide.act" @listen="playing ? guide.stop() : guide.listen()" @book="openBook" />
 
-    <section v-else-if="!loading && !result && !awaitingSpeech && !error" class="feature">
+    <section v-else-if="showFeaturedTask" class="feature">
       <div class="task-window">
         <img :src="trainCover" alt="蓝色火车带着苹果准备出发" />
       </div>
       <div class="feature-copy">
         <h2>火车探险</h2>
         <p>看图找车头，再陪苹果坐一站小火车。</p>
-        <AppButton size="lg" :disabled="pending || inputLocked" @click="chooseTrain">
-          {{ screen ? '继续探险' : '开始探险' }}
+        <AppButton size="lg" :disabled="pending || inputLocked" @click="chooseTopic('TRAIN')">
+          {{ screen?.topic === 'TRAIN' ? '回到火车探险' : '开始探险' }}
         </AppButton>
       </div>
     </section>
@@ -153,13 +160,21 @@ onBeforeUnmount(companion.closePanel)
           :candidate="candidate" @go="companion.go" />
         <CompanionExplainCard v-if="result.explain" :explain="result.explain" :quiz="result.quiz"
           :state="quiz" :learn-more="result.learnMore" @answer="companion.answer" @go="companion.go" />
-        <AppButton variant="ghost" @click="chooseTrain">{{ screen ? '回到火车探险' : '试试火车探险' }}</AppButton>
       </template>
     </section>
 
     <div class="prompt-area">
+      <nav v-if="!loading && (screen || !error)" class="topics" aria-label="豆豆带学任务">
+        <template v-for="topic in guidedTopics" :key="topic.id">
+          <AppButton v-if="topic.id !== 'TRAIN' || !showFeaturedTask" variant="ghost"
+            :aria-pressed="showGuide && screen?.topic === topic.id" :disabled="pending || inputLocked"
+            @click="chooseTopic(topic.id)">
+            {{ topic.title }}
+          </AppButton>
+        </template>
+      </nav>
       <div v-if="!screen && topics.length && !awaitingSpeech" class="topics" aria-label="想学的主题">
-        <AppButton v-for="topic in topics.filter(t => !t.name.includes('火车')).slice(0, 3)"
+        <AppButton v-for="topic in topics.filter(t => !t.name.includes('火车') && !matchGuidedTopic(t.name)).slice(0, 3)"
           :key="topic.name" variant="ghost" :disabled="pending || inputLocked" @click="send(topic.name)">
           {{ topic.name }}
         </AppButton>

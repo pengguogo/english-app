@@ -13,12 +13,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class GameAccessServiceImplTest {
+    private static final LocalDate TODAY = LocalDate.of(2026, 12, 2);
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-01T16:00:05Z"), ZoneOffset.UTC);
     @Mock
     private DailyStudyTimeRepository repository;
     @Mock
@@ -32,28 +37,28 @@ class GameAccessServiceImplTest {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        service = new GameAccessServiceImpl(repository, lessons, passwords, events);
+        service = new GameAccessServiceImpl(repository, lessons, passwords, events, CLOCK);
     }
 
     @Test
     void should_保持锁定_当_今日学习不足五分钟() {
-        DailyStudyTime record = studyTime(240);
-        when(repository.findByUserIdAndStudyDate(1, LocalDate.now()))
+        DailyStudyTime record = studyTime(299);
+        when(repository.findByUserIdAndStudyDate(1, TODAY))
                 .thenReturn(Optional.of(record));
 
         GameAccessDto access = service.getTodayAccess(1);
 
         assertFalse(access.unlocked());
-        assertEquals(60, access.remainingSeconds());
+        assertEquals(1, access.remainingSeconds());
     }
 
     @Test
     void should_解锁游戏_当_累计学习达到五分钟() {
-        DailyStudyTime record = studyTime(290);
-        when(repository.findByUserIdAndStudyDate(1, LocalDate.now()))
+        DailyStudyTime record = studyTime(299);
+        when(repository.findByUserIdAndStudyDate(1, TODAY))
                 .thenReturn(Optional.of(record));
 
-        GameAccessDto access = service.recordStudyTime(1, 15);
+        GameAccessDto access = service.recordStudyTime(1, 1);
 
         assertTrue(access.unlocked());
         assertEquals(300, access.studiedSeconds());
@@ -62,7 +67,7 @@ class GameAccessServiceImplTest {
 
     @Test
     void should_新建今日记录_当_首次学习() {
-        when(repository.findByUserIdAndStudyDate(1, LocalDate.now()))
+        when(repository.findByUserIdAndStudyDate(1, TODAY))
                 .thenReturn(Optional.empty());
 
         GameAccessDto access = service.recordStudyTime(1, 15);
@@ -74,8 +79,8 @@ class GameAccessServiceImplTest {
     @Test
     void should_直接累计时长_当_复习尚未通过() {
         when(lessons.existsById(7)).thenReturn(true);
-        when(sessions.findByUserIdAndLessonIdAndStudyDate(1, 7, LocalDate.now())).thenReturn(Optional.empty());
-        when(repository.findByUserIdAndStudyDate(1, LocalDate.now())).thenReturn(Optional.empty());
+        when(sessions.findByUserIdAndLessonIdAndStudyDate(1, 7, TODAY)).thenReturn(Optional.empty());
+        when(repository.findByUserIdAndStudyDate(1, TODAY)).thenReturn(Optional.empty());
 
         GameAccessDto access = service.recordPendingStudyTime(1, 7, 15);
 
@@ -88,7 +93,7 @@ class GameAccessServiceImplTest {
     @Test
     void should_密码解锁今日游戏_当_密码正确() {
         DailyStudyTime record = studyTime(30);
-        when(repository.findByUserIdAndStudyDate(1, LocalDate.now()))
+        when(repository.findByUserIdAndStudyDate(1, TODAY))
                 .thenReturn(Optional.of(record));
 
         when(passwords.verify("246810")).thenReturn(true);
@@ -126,7 +131,7 @@ class GameAccessServiceImplTest {
         event.setUserId(1); event.setLessonId(7); event.setSeconds(8);
         when(lessons.existsById(7)).thenReturn(true);
         when(events.findById("same-event")).thenReturn(Optional.of(event));
-        when(repository.findByUserIdAndStudyDate(1, LocalDate.now())).thenReturn(Optional.empty());
+        when(repository.findByUserIdAndStudyDate(1, TODAY)).thenReturn(Optional.empty());
         service.recordPendingStudyTime(1, 7, 8, "same-event");
         verify(events, never()).save(any());
         verifyNoInteractions(sessions);
@@ -137,8 +142,8 @@ class GameAccessServiceImplTest {
         var session = new com.englishapp.domain.LessonStudySession();
         session.setPassed(true); session.setPendingSeconds(0);
         when(lessons.existsById(7)).thenReturn(true);
-        when(sessions.findByUserIdAndLessonIdAndStudyDate(1, 7, LocalDate.now())).thenReturn(Optional.of(session));
-        when(repository.findByUserIdAndStudyDate(1, LocalDate.now())).thenReturn(Optional.of(studyTime(300)));
+        when(sessions.findByUserIdAndLessonIdAndStudyDate(1, 7, TODAY)).thenReturn(Optional.of(session));
+        when(repository.findByUserIdAndStudyDate(1, TODAY)).thenReturn(Optional.of(studyTime(300)));
         var access = service.recordPendingStudyTime(1, 7, 8, "tail-event");
         assertTrue(access.unlocked());
         verify(events).save(argThat(e -> e.getSeconds() == 8));
@@ -148,7 +153,7 @@ class GameAccessServiceImplTest {
     @Test
     void should_直接解锁并保留完整事件时长_当_未复习且累计超过五分钟() {
         when(lessons.existsById(7)).thenReturn(true);
-        when(repository.findByUserIdAndStudyDate(1, LocalDate.now()))
+        when(repository.findByUserIdAndStudyDate(1, TODAY))
                 .thenReturn(Optional.of(studyTime(290)));
 
         GameAccessDto access = service.recordPendingStudyTime(1, 7, 20, "learning-event");
@@ -172,10 +177,35 @@ class GameAccessServiceImplTest {
         verify(events, never()).save(any());
     }
 
+    @Test
+    void should_按原日期累计且今日仍锁定_当_离线时长跨日补传() {
+        LocalDate yesterday = TODAY.minusDays(1);
+        var previous = studyTime(299);
+        previous.setStudyDate(yesterday);
+        when(lessons.existsById(7)).thenReturn(true);
+        when(repository.findByUserIdAndStudyDate(1, yesterday)).thenReturn(Optional.of(previous));
+
+        var access = service.recordPendingStudyTime(1, 7, 1, "late-event", yesterday);
+
+        assertFalse(access.unlocked());
+        assertEquals(0, access.studiedSeconds());
+        assertEquals(300, previous.getSeconds());
+        verify(events).save(argThat(event -> yesterday.equals(event.getStudyDate())));
+        verify(repository).save(previous);
+    }
+
+    @Test
+    void should_拒绝入账_当_学习日期晚于北京时间今天() {
+        when(lessons.existsById(7)).thenReturn(true);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.recordPendingStudyTime(1, 7, 1, "future-event", TODAY.plusDays(1)));
+        verify(events, never()).save(any());
+    }
+
     private DailyStudyTime studyTime(int seconds) {
         DailyStudyTime record = new DailyStudyTime();
         record.setUserId(1);
-        record.setStudyDate(LocalDate.now());
+        record.setStudyDate(TODAY);
         record.setSeconds(seconds);
         return record;
     }

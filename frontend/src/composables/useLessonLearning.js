@@ -10,7 +10,7 @@ import { useLearningAttempts } from './useLearningAttempts'
 import { normalizeContent } from '../utils/lessonContent'
 import { useLessonScoring, scoreToStars } from './useLessonScoring'
 import { useLessonCompletion } from './useLessonCompletion'
-import { setLearningContext, clearLearningContext } from '../stores/learningContext'
+import { setLearningContext, clearLearningContext, triggerCompanionReaction } from '../stores/learningContext'
 import WordLesson from '../components/lesson-templates/WordLesson.vue'
 import CharacterLesson from '../components/lesson-templates/CharacterLesson.vue'
 import SentenceLesson from '../components/lesson-templates/SentenceLesson.vue'
@@ -196,6 +196,10 @@ export function useLessonLearning() {
     showMascotFeedback(
       correct ? 'happy' : 'encourage',
       correct ? '找到正确水果啦！' : '没关系，再听一遍就能找到。'
+    )
+    triggerCompanionReaction(
+      correct ? 'cheer' : 'encourage',
+      correct ? '答对啦，真厉害！' : '没关系，再试试看~'
     )
 
     if (firstWrong) {

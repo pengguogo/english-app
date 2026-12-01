@@ -4,6 +4,7 @@ import { getUnitsByTheme } from '../api/unit'
 import { findNextReadingLesson } from '../utils/continuousPlayback'
 import { buildThemeDestination } from '../utils/lessonNav'
 import { isUnauthorized } from '../utils/authError'
+import { triggerCompanionReaction } from '../stores/learningContext'
 
 export function useLessonCompletion(state) {
   const { route, router, safeBack, lesson, isSubmitting, isProgressSaved, showReview,
@@ -74,6 +75,7 @@ export function useLessonCompletion(state) {
       showReview.value = false
       isComplete.value = true
       showMascotFeedback('celebrate', '复习全对，本课完成！')
+      triggerCompanionReaction('celebrate', '本课通关啦，太棒了！')
     } catch (error) {
       if (isUnauthorized(error)) return showGuestComplete()
       saveError.value = '保存失败，请重新提交复习'

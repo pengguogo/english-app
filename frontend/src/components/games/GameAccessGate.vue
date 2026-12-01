@@ -40,7 +40,7 @@ async function submitPassword() {
     <p>{{ errorMsg }}</p>
     <AppButton variant="ghost" @click="$emit('retry')">重新检查</AppButton>
   </div>
-  <div v-else-if="access && !access.unlocked" class="gate locked">
+  <div v-else-if="!access?.unlocked" class="gate locked">
     <!-- 家长入口：小锁，展开后才显示家长密码解锁 -->
     <button
       type="button"
@@ -54,7 +54,9 @@ async function submitPassword() {
     <div class="progress" role="progressbar" :aria-valuenow="progressPercent" aria-valuemin="0" aria-valuemax="100" aria-label="今日学习进度">
       <span :style="{ width: `${progressPercent}%` }"></span>
     </div>
-    <p class="remain">还差 {{ Math.ceil(access.remainingSeconds / 60) }} 分钟</p>
+    <p v-if="access" class="remain">
+      还差 {{ Math.floor(access.remainingSeconds / 60) }} 分 {{ access.remainingSeconds % 60 }} 秒
+    </p>
     <AppButton size="lg" class="learn-btn" @click="$emit('learn')">去学习</AppButton>
     <div v-if="showPassword" class="parent-panel">
       <form class="password-form" @submit.prevent="submitPassword">
@@ -81,8 +83,8 @@ async function submitPassword() {
 .locked { position: relative; background: var(--bg-card); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); }
 .parent-lock { position: absolute; top: var(--space-2); right: var(--space-2); display: inline-flex; align-items: center; justify-content: center; width: var(--touch-target); height: var(--touch-target); border: 0; border-radius: var(--radius-pill); background: var(--bg-muted); font-size: var(--text-base); cursor: pointer; }
 .parent-lock:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
-.remain { color: var(--text-secondary); margin-bottom: var(--space-5); font-size: var(--text-lg); font-weight: var(--font-bold); white-space: nowrap; }
-.learn-btn { min-width: 200px; }
+.remain { color: var(--text-secondary); margin-bottom: var(--space-5); font-size: var(--text-lg); font-weight: var(--font-bold); }
+.learn-btn { min-width: min(100%, 200px); }
 .parent-panel { display: grid; justify-items: center; gap: var(--space-3); margin-top: var(--space-5); }
 .lock-icon { display: block; font-size: 48px; margin-bottom: var(--space-3); }
 .progress { height: 20px; overflow: hidden; margin-bottom: var(--space-3); background: var(--bg-muted); border-radius: var(--radius-pill); }

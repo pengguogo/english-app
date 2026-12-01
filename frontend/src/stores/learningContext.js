@@ -1,11 +1,15 @@
 /**
- * @file learningContext.js - 当前课程学习上下文(给学习伙伴面板读)
- * @description 课程学习流程在切换学习项时写入 {lessonId, itemIndex},离开课程页时清空。
- *  面板发 /agent/chat 时把它带进 context。只是一个模块级 ref,不需要 pinia。
+ * @file learningContext.js - 当前课程学习上下文与无声情绪联动信号
+ * @description 课程学习流程在切换学习项时写入 {lessonId, itemIndex}，离开课程页时清空；
+ *              同时通过 companionReaction 为全站漫游豆豆提供无声鼓励/欢呼信号（绝不抢音频）。
  */
 import { ref } from 'vue'
 
 export const learningContext = ref(null)
+/** @type {import('vue').Ref<{mood: string, text: string, id: number} | null>} */
+export const companionReaction = ref(null)
+
+let reactionSeq = 0
 
 /**
  * 写入当前学习项;lessonId 无效时视为不在课程中。
@@ -22,4 +26,14 @@ export function setLearningContext(lessonId, itemIndex) {
 /** 离开课程页时清空 */
 export function clearLearningContext() {
   learningContext.value = null
+}
+
+/**
+ * 触发学习伙伴无声情绪反应（如答对欢呼、错题鼓励、通关庆祝）。
+ * @param {'cheer'|'encourage'|'celebrate'} mood 情绪类型
+ * @param {string} [text] 可选短气泡文案
+ */
+export function triggerCompanionReaction(mood, text = '') {
+  if (!mood) return
+  companionReaction.value = { mood, text, id: ++reactionSeq }
 }

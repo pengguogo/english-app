@@ -9,11 +9,14 @@ import com.englishapp.service.ai.explore.GuidedLearningService.Action;
 import com.englishapp.service.ai.explore.GuidedLearningService.Run;
 import com.englishapp.service.ai.explore.GuidedLearningService.Screen;
 import com.englishapp.service.ai.explore.GuidedLearningService.Turn;
+import com.englishapp.service.ai.explore.GuidedTopic;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.io.Serializable;
+import java.util.EnumMap;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -42,34 +45,72 @@ public class GuidedLearningController {
         HttpSession session = request.getSession(false);
         if (session == null) return Result.success(null);
         synchronized (WebUtils.getSessionMutex(session)) {
-            return Result.success(guide.screen(activeRun(session, identity())));
+            return Result.success(guide.screen(journeys(session, identity()).active()));
         }
     }
 
-    public record StepRequest(@NotNull Action action, UUID revision, @Size(max = 4) String option) { }
+    public record StepRequest(@NotNull Action action, UUID revision, @Size(max = 4) String option,
+                              GuidedTopic topic) { }
 
     @PostMapping
     public Result<Screen> act(@Valid @RequestBody StepRequest body, HttpServletRequest request) {
         HttpSession session = request.getSession();
         synchronized (WebUtils.getSessionMutex(session)) {
             Identity id = identity();
-            Run next = guide.advance(activeRun(session, id), new Turn(body.action, body.revision, body.option),
-                    id.childId, id.recordingFamily);
-            if (next != null) session.setAttribute(KEY, next);
+            Journeys state = journeys(session, id);
+            Run next = advance(state, body);
+            if (next != null) session.setAttribute(KEY, state);
             return Result.success(guide.screen(next));
         }
+    }
+
+    private Run advance(Journeys state, StepRequest body) {
+        Run active = state.active();
+        if (body.action == Action.SELECT) {
+            UUID revision = active == null ? null : active.revision();
+            if (body.topic != null && Objects.equals(revision, body.revision)) {
+                Run selected = state.runs.computeIfAbsent(body.topic,
+                        topic -> guide.start(topic, state.identity.childId, state.identity.recordingFamily));
+                state.selected = body.topic;
+                return selected;
+            }
+            return active;
+        }
+        boolean returning = body.action == Action.RETURN && body.topic != null;
+        Run current = returning ? state.runs.get(body.topic) : active;
+        Run next = guide.advance(current, new Turn(body.action, body.revision, body.option),
+                state.identity.childId, state.identity.recordingFamily);
+        if (next != null && next != current) {
+            state.runs.put(next.topic(), next);
+            state.selected = next.topic();
+        }
+        return next;
     }
 
     static void confirmGuestReview(HttpSession session, int lessonId) {
         if (session == null) return;
         synchronized (WebUtils.getSessionMutex(session)) {
-            Run run = (Run) session.getAttribute(KEY);
-            Run reviewed = GuidedLearningService.confirmGuestReview(run, lessonId);
-            if (reviewed != run) session.setAttribute(KEY, reviewed);
+            if (session.getAttribute(KEY) instanceof Journeys state) {
+                state.runs.replaceAll((topic, run) -> GuidedLearningService.confirmGuestReview(run, lessonId));
+            }
         }
     }
 
-    private record Identity(Integer childId, Long recordingFamily) { }
+    private record Identity(Integer childId, Long recordingFamily) implements Serializable { }
+
+    private static final class Journeys implements Serializable {
+        private final Identity identity;
+        private final EnumMap<GuidedTopic, Run> runs = new EnumMap<>(GuidedTopic.class);
+        private GuidedTopic selected;
+
+        private Journeys(Identity identity) {
+            this.identity = identity;
+        }
+
+        private Run active() {
+            return runs.get(selected);
+        }
+    }
 
     private Identity identity() {
         Integer child = current.currentChildId().orElse(null);
@@ -79,13 +120,9 @@ public class GuidedLearningController {
         return new Identity(child, recordingFamily);
     }
 
-    private Run activeRun(HttpSession session, Identity id) {
-        Run run = (Run) session.getAttribute(KEY);
-        if (run != null && (!Objects.equals(run.childId(), id.childId)
-                || !Objects.equals(run.recordingFamily(), id.recordingFamily))) {
-            session.removeAttribute(KEY);
-            return null;
-        }
-        return run;
+    private Journeys journeys(HttpSession session, Identity id) {
+        if (session.getAttribute(KEY) instanceof Journeys state && state.identity.equals(id)) return state;
+        session.removeAttribute(KEY);
+        return new Journeys(id);
     }
 }

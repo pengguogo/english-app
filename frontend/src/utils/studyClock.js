@@ -1,56 +1,57 @@
-const IDLE_MS = 60000
+const DAY_MS = 24 * 60 * 60 * 1000
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000
+export const STUDY_HEARTBEAT_MS = 15000
+const MAX_SAMPLE_GAP_MS = STUDY_HEARTBEAT_MS + 5000
 
-/** 用单调时间累计可见且有近期操作的时长，保留不足一秒的余数。 */
-export function createStudyClock(now) {
-  let last = now
-  let activity = now
-  let active = false
-  let milliseconds = 0
-  function tick(time) {
-    if (active) milliseconds += Math.max(0, Math.min(time, activity + IDLE_MS) - last)
-    last = time
-  }
-  return {
-    tick,
-    setActive(value, time) { tick(time); active = value; if (value) activity = time },
-    interact(time) { tick(time); activity = time },
-    take(time) {
-      tick(time)
-      const seconds = Math.floor(milliseconds / 1000)
-      milliseconds -= seconds * 1000
-      return seconds
-    }
-  }
+const studyDay = time => Math.floor((time + BEIJING_OFFSET_MS) / DAY_MS)
+const dateString = day => new Date(day * DAY_MS).toISOString().slice(0, 10)
+
+export function millisecondsUntilStudyDayEnds(time) {
+  return (studyDay(time) + 1) * DAY_MS - BEIJING_OFFSET_MS - time
 }
 
-/** 失败的事件保留原 ID，下次发送重试；不会并发写入或重复累加。 */
-export function createStudyQueue(send, uuid) {
-  const queue = []
-  let pending = null
-  function drain() {
-    if (pending) return pending
-    if (!queue.length) return Promise.resolve()
-    let failed = false
-    pending = (async () => {
-      while (queue.length) {
-        try { await send(queue[0]); queue.shift() }
-        catch { failed = true; break }
-      }
-    })().finally(() => {
-      pending = null
-      if (!failed && queue.length) return drain()
-    })
-    return pending
+/** 用单调时间统计可见学习，按北京时间零点分账。长时间停表时跳过休眠间隔。 */
+export function createStudyClock(monotonic, wall) {
+  let lastMonotonic = monotonic
+  let lastWall = wall
+  let active = false
+  const milliseconds = new Map()
+
+  function add(day, duration) {
+    if (duration > 0) milliseconds.set(day, (milliseconds.get(day) ?? 0) + duration)
   }
+
+  function sample(time, wallTime) {
+    const elapsed = time - lastMonotonic
+    const wallElapsed = wallTime - lastWall
+    if (active && elapsed > 0 && elapsed <= MAX_SAMPLE_GAP_MS
+        && wallElapsed >= 0 && wallElapsed <= MAX_SAMPLE_GAP_MS) {
+      const previousDay = studyDay(lastWall)
+      const currentDay = studyDay(wallTime)
+      const previousElapsed = previousDay === currentDay
+        ? elapsed : Math.round(elapsed * millisecondsUntilStudyDayEnds(lastWall) / wallElapsed)
+      add(previousDay, previousElapsed)
+      add(currentDay, elapsed - previousElapsed)
+    }
+    lastMonotonic = time
+    lastWall = wallTime
+  }
+
   return {
-    add(lessonId, seconds) {
-      while (seconds > 0) {
-        const chunk = Math.min(seconds, 30)
-        queue.push({ lessonId, seconds: chunk, eventId: uuid() })
-        seconds -= chunk
-      }
-      return drain()
+    setActive(value, time, wallTime) {
+      sample(time, wallTime)
+      active = value
     },
-    drain
+    take(time, wallTime) {
+      sample(time, wallTime)
+      const entries = []
+      for (const [day, total] of milliseconds) {
+        const seconds = Math.floor(total / 1000)
+        if (seconds) entries.push({ studyDate: dateString(day), seconds })
+        if (day === studyDay(wallTime)) milliseconds.set(day, total % 1000)
+        else milliseconds.delete(day)
+      }
+      return entries
+    }
   }
 }

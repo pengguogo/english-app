@@ -47,4 +47,5 @@ export const fetchTopics = ({ signal } = {}) => http.get('/agent/topics', { sign
 
 /** 儿童首页引导学习，会话进度由服务端保存。 */
 export const getJourney = () => http.get('/agent/journey')
-export const advanceJourney = (action, revision, option) => http.post('/agent/journey', { action, revision, option })
+export const advanceJourney = (action, revision, option, topic) =>
+  http.post('/agent/journey', { action, revision, option, topic })

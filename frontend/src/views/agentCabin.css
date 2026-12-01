@@ -89,6 +89,7 @@
 
 .topics { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .topics :deep(.app-btn) { padding-inline: var(--space-3); }
+.topics :deep(.app-btn[aria-pressed="true"]) { border-color: var(--cabin-cyan); }
 .prompt-area, .reply { display: grid; gap: var(--space-3); }
 .prompt-area { grid-template-columns: minmax(0, 1fr); margin-top: var(--space-4); }
 .reply { margin-top: var(--space-3); }

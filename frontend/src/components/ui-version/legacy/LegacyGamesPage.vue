@@ -42,7 +42,7 @@ const games = [
       @retry="accessState.refreshAccess"
       @learn="router.push('/')"
     >
-      <div class="success-tip">✅ 今日学习任务已完成，尽情玩吧！</div>
+      <div class="success-tip">✅ 今日游戏已解锁</div>
       <section class="game-grid">
         <button
           v-for="game in games"
