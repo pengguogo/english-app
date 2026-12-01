@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.WebUtils;
 
@@ -41,11 +42,12 @@ public class GuidedLearningController {
     }
 
     @GetMapping
-    public Result<Screen> state(HttpServletRequest request) {
+    public Result<Screen> state(@RequestParam(required = false) GuidedTopic topic, HttpServletRequest request) {
         HttpSession session = request.getSession(false);
         if (session == null) return Result.success(null);
         synchronized (WebUtils.getSessionMutex(session)) {
-            return Result.success(guide.screen(journeys(session, identity()).active()));
+            Journeys state = journeys(session, identity());
+            return Result.success(guide.screen(topic == null ? state.active() : state.runs.get(topic)));
         }
     }
 

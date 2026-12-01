@@ -37,10 +37,16 @@ class GuidedJourneyTest extends IntegrationTestBase {
         assertThat(lessonId).isPositive().isEqualTo(intro.path("lessonId").asInt());
         var arrival = Map.of("action", "RETURN", "topic", topic, "revision", revision(book));
         assertThat(act(session, arrival).path("step").asText()).isEqualTo("BOOK");
+        mockMvc.perform(get(JOURNEY).session(session).param("topic", topic))
+                .andExpect(jsonPath("$.data.book.readyToReturn").value(false));
         act(session, Map.of("action", "SELECT", "topic", "TRAIN", "revision", revision(book)));
         mockMvc.perform(post("/api/v1/lessons/{lessonId}/review", lessonId).session(session).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("answers", List.of(0, 1, 2, 0, 1, 2)))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.passed").value(true));
+        mockMvc.perform(get(JOURNEY).session(session).param("topic", topic))
+                .andExpect(jsonPath("$.data.revision").value(revision(book)))
+                .andExpect(jsonPath("$.data.book.readyToReturn").value(true));
+        mockMvc.perform(get(JOURNEY).session(session)).andExpect(jsonPath("$.data.topic").value("TRAIN"));
 
         JsonNode recap = act(session, arrival);
         assertThat(recap.path("step").asText()).isEqualTo("RECAP");

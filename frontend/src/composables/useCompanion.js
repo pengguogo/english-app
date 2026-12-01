@@ -181,8 +181,7 @@ export function useCompanion({ auth, router, onIntent }) {
     controller = null
     clearTimers()
     stopRequested = false
-    // 只在录音中才停;识别阶段 stopRecording 已在等 recorder.stop,重复调用会覆盖它的 onstop
-    if (phase.value === 'recording') recorder.stop()
+    recorder.cancel()
     tts.stop()
     phase.value = 'idle'
     error.value = null
@@ -222,10 +221,7 @@ export function useCompanion({ auth, router, onIntent }) {
     } catch (e) {
       return fail(turn, micError(e))
     }
-    if (!isCurrent(turn)) {
-      recorder.stop()
-      return
-    }
+    if (!isCurrent(turn)) return
     phase.value = 'recording'
     recordTimer = setTimeout(() => stopRecording(), MAX_RECORD_MS)
     // 孩子在麦克风授权弹窗期间就松手了
@@ -264,6 +260,7 @@ export function useCompanion({ auth, router, onIntent }) {
     const text = String(raw || '').trim().slice(0, MAX_TEXT)
     if (!text) return
     const turn = nextTurn()
+    recorder.cancel()
     stopActiveTts()
     tts.stop()
     await search(turn, text)

@@ -16,20 +16,41 @@ export function useGameAccess() {
   let refreshVersion = 0
   let dayTimer
   let storageTimer
+  let accessChild
+  let accessDayEnd
 
-  async function readAccess(drain) {
+  function studyDayEnd() {
+    const now = Date.now()
+    return now + millisecondsUntilStudyDayEnds(now)
+  }
+
+  async function readAccess(drain, background = false) {
     const version = ++refreshVersion
-    if (drain) isLoading.value = true
+    const childId = selectedChild()
+    const dayEnd = studyDayEnd()
+    const keepAccess = background && access.value && accessChild === childId && accessDayEnd === dayEnd
+    if (!keepAccess) {
+      isLoading.value = true
+      access.value = null
+    }
     errorMsg.value = ''
     try {
-      const childId = selectedChild()
       if (drain && childId) await studyQueueFor(childId).drain()
       if (version !== refreshVersion) return
       const result = await getGameAccess()
-      if (version === refreshVersion) access.value = result
+      if (version !== refreshVersion) return
+      if (studyDayEnd() !== dayEnd) return readAccess(drain)
+      accessChild = childId
+      accessDayEnd = dayEnd
+      access.value = result
     } catch (error) {
       if (version !== refreshVersion) return
-      errorMsg.value = '暂时无法验证学习时长，请稍后重试'
+      const status = error.response?.status
+      // 暂时断网时保留当天已确认的游戏，避免卸载棋盘。
+      if (!keepAccess || studyDayEnd() !== dayEnd || (status && status < 500)) {
+        access.value = null
+        errorMsg.value = '暂时无法验证学习时长，请稍后重试'
+      }
       console.error('读取游戏解锁状态失败:', error)
     } finally {
       if (version === refreshVersion) isLoading.value = false
@@ -37,8 +58,9 @@ export function useGameAccess() {
   }
 
   const refreshAccess = () => readAccess(true)
+  const refreshInBackground = () => readAccess(true, true)
   function refreshOnVisible() {
-    if (document.visibilityState === 'visible') void refreshAccess()
+    if (document.visibilityState === 'visible') void refreshInBackground()
   }
   function refreshNextDay() {
     dayTimer = setTimeout(() => {
@@ -50,7 +72,7 @@ export function useGameAccess() {
     const childId = selectedChild()
     if (!childId || !event.key?.startsWith(studyQueuePrefix(childId)) || event.newValue !== null) return
     clearTimeout(storageTimer)
-    storageTimer = setTimeout(() => { if (!isLoading.value) void readAccess(false) }, 100)
+    storageTimer = setTimeout(() => { if (!isLoading.value) void readAccess(false, true) }, 100)
   }
 
   onMounted(() => {
@@ -58,7 +80,7 @@ export function useGameAccess() {
     refreshNextDay()
     document.addEventListener('visibilitychange', refreshOnVisible)
     window.addEventListener('storage', refreshAfterStudy)
-    window.addEventListener('online', refreshAccess)
+    window.addEventListener('online', refreshInBackground)
   })
   watch(selectedChild, refreshAccess)
   onBeforeUnmount(() => {
@@ -67,7 +89,7 @@ export function useGameAccess() {
     clearTimeout(storageTimer)
     document.removeEventListener('visibilitychange', refreshOnVisible)
     window.removeEventListener('storage', refreshAfterStudy)
-    window.removeEventListener('online', refreshAccess)
+    window.removeEventListener('online', refreshInBackground)
   })
   return { access, isLoading, errorMsg, progressPercent, refreshAccess }
 }

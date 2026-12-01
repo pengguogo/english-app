@@ -42,7 +42,7 @@ public class GuidedLearningService {
     public record Screen(GuidedTopic topic, Step step, UUID revision, int lessonId, String title, String speech,
                          String image, List<Option> options, String feedback, BookLink book) { }
 
-    public record BookLink(int unitId, int lessonId) { }
+    public record BookLink(int unitId, int lessonId, boolean readyToReturn) { }
 
     /** 旧页面的重复提交只返回当前状态，不再次答题或完成活动。 */
     @Transactional
@@ -143,7 +143,7 @@ public class GuidedLearningService {
     public Screen screen(Run run) {
         if (run == null) return null;
         var scene = run.topic.scene(run.step);
-        var book = run.step == Step.BOOK ? new BookLink(run.book.unitId, run.book.lessonId) : null;
+        var book = run.step == Step.BOOK ? new BookLink(run.book.unitId, run.book.lessonId, bookCompleted(run)) : null;
         return new Screen(run.topic, run.step, run.revision, run.book.lessonId, scene.title(), scene.speech(), run.topic.image(scene),
                 scene.options(), run.feedback, book);
     }

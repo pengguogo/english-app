@@ -22,7 +22,9 @@ defineEmits(['act', 'listen', 'book'])
           @click="$emit('act', 'ANSWER', option.id)">{{ option.text }}</AppButton>
         <AppButton v-if="screen.step === 'INTRO'" size="lg" :disabled="pending"
           @click="$emit('act', 'NEXT')">我准备好了</AppButton>
-        <AppButton v-if="screen.book" size="lg" :disabled="pending" @click="$emit('book')">打开绘本 →</AppButton>
+        <AppButton v-if="screen.book?.readyToReturn" size="lg" :disabled="pending"
+          @click="$emit('act', 'RETURN', undefined, screen.topic)">继续回顾</AppButton>
+        <AppButton v-else-if="screen.book" size="lg" :disabled="pending" @click="$emit('book')">打开绘本 →</AppButton>
         <AppButton v-if="screen.step === 'DONE'" size="lg" :disabled="pending"
           @click="$emit('act', 'START')">再玩一次</AppButton>
         <AppButton variant="ghost" :disabled="pending" @click="$emit('listen')">

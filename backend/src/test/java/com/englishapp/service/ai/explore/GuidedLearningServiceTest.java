@@ -59,8 +59,10 @@ class GuidedLearningServiceTest {
         when(records.recordChat(eq(8L), eq(3), eq(9L), anyString(), eq(44), any())).thenReturn(9L);
         var completion = new Turn(Action.RETURN, bookRun.revision(), null);
 
+        assertThat(guide.screen(bookRun).book().readyToReturn()).isFalse();
         assertThat(guide.advance(bookRun, completion, 3, 8L)).isSameAs(bookRun);
         answer.setCompletedAt(previous.plusMinutes(3));
+        assertThat(guide.screen(bookRun).book().readyToReturn()).isTrue();
         Run recap = guide.advance(bookRun, completion, 3, 8L);
         var choice = new Turn(Action.ANSWER, recap.revision(), "a");
         Run done = guide.advance(recap, choice, 3, 8L);

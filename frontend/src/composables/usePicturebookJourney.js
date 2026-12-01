@@ -1,12 +1,15 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { getJourney } from '../api/agent'
 import { getLessonById, getLessonsByUnit } from '../api/lesson'
 import { completeLesson, getUnitProgress } from '../api/progress'
 import { nextUnfinished, quizScore, readBookmark, writeBookmark } from '../utils/picturebookProgress'
 import { stopActiveTts } from './useTts'
 import { isUnauthorized } from '../utils/authError'
 import { triggerCompanionReaction } from '../stores/learningContext'
+import { useAuthStore } from '../stores/auth'
 
 export function usePicturebookJourney(route) {
+  const auth = useAuthStore()
   const lessons = ref([])
   const completedIds = ref([])
   const active = ref(-1)
@@ -33,6 +36,17 @@ export function usePicturebookJourney(route) {
     } catch { bookmarkError.value = '本机书签暂时无法保存，已完成的站点仍会保存到学习记录。' }
   }
 
+  async function readyToReturn() {
+    const { guide, lesson: lessonId, topic } = route.query
+    if (typeof guide !== 'string' || typeof lessonId !== 'string') return false
+    try {
+      const screen = await getJourney(typeof topic === 'string' ? topic : undefined)
+      return screen?.revision === guide && screen.book?.lessonId === Number(lessonId) && screen.book.readyToReturn === true
+    } catch {
+      return false
+    }
+  }
+
   async function load() {
     const version = ++loadVersion
     stopActiveTts()
@@ -42,7 +56,9 @@ export function usePicturebookJourney(route) {
     arrival.value = false
     reviewing.value = false
     try {
-      const [list, progress] = await Promise.all([getLessonsByUnit(route.params.unitId), getUnitProgress(route.params.unitId)])
+      const [list, progress, arrived] = await Promise.all([
+        getLessonsByUnit(route.params.unitId), getUnitProgress(route.params.unitId), readyToReturn()
+      ])
       const details = await Promise.all(list.map((entry) => getLessonById(entry.id)))
       if (version !== loadVersion) return
       lessons.value = details.map((entry) => ({ ...entry, content: typeof entry.content === 'string' ? JSON.parse(entry.content) : entry.content }))
@@ -50,7 +66,11 @@ export function usePicturebookJourney(route) {
       if (!lessons.value.length) throw new Error('绘本不存在')
       completedIds.value = progress.filter((entry) => entry.status === 'COMPLETED').map((entry) => entry.lessonId)
       const requested = lessons.value.findIndex((entry) => entry.id === Number(route.query.lesson))
-      if (requested >= 0) start(requested)
+      if (requested >= 0) {
+        start(requested)
+        arrival.value = arrived
+        needLogin.value = arrived && !auth.hasChild
+      }
     } catch { if (version === loadVersion) error.value = '绘本列车加载失败，请重试。' }
     finally { if (version === loadVersion) loading.value = false }
   }
@@ -66,6 +86,7 @@ export function usePicturebookJourney(route) {
     arrival.value = false
     reviewing.value = false
     saveError.value = ''
+    needLogin.value = false
     bookmark()
   }
 
@@ -125,7 +146,7 @@ export function usePicturebookJourney(route) {
   }
 
   function timetable() { activityVersion++; stopActiveTts(); active.value = -1; arrival.value = false; reviewing.value = false }
-  watch(() => route.params.unitId, load, { immediate: true })
+  watch(() => [route.params.unitId, route.query.lesson, route.query.guide, route.query.topic], load, { immediate: true })
   onBeforeUnmount(() => { loadVersion++; stopActiveTts() })
   return { lessons, completedIds, active, index, lesson, item, loading, error, saving, saveError, needLogin, bookmarkError,
     arrival, reviewing, allComplete, load, start, resume, move, answer, finish, timetable }

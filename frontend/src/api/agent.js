@@ -46,6 +46,6 @@ export const answerQuiz = (body, { signal } = {}) => http.post('/agent/answer', 
 export const fetchTopics = ({ signal } = {}) => http.get('/agent/topics', { signal })
 
 /** 儿童首页引导学习，会话进度由服务端保存。 */
-export const getJourney = () => http.get('/agent/journey')
+export const getJourney = (topic) => http.get('/agent/journey', { params: { topic } })
 export const advanceJourney = (action, revision, option, topic) =>
   http.post('/agent/journey', { action, revision, option, topic })

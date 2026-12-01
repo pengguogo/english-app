@@ -19,7 +19,7 @@ function deferred() {
 }
 
 function setup({ auth = { loggedIn: true, hasChild: true, consented: true }, api = {}, recorder = {}, tts = {}, env = {}, context = null } = {}) {
-  const calls = { push: [], play: [], speak: [], abort: 0, recStop: 0, stopActive: 0, ttsStop: 0 }
+  const calls = { push: [], play: [], speak: [], abort: 0, recStop: 0, recCancel: 0, stopActive: 0, ttsStop: 0 }
   const timers = []
   const sandbox = {
     ref, computed, console,
@@ -31,7 +31,8 @@ function setup({ auth = { loggedIn: true, hasChild: true, consented: true }, api
     useRecorder: () => ({
       isRecording: ref(false),
       start: recorder.start || (async () => {}),
-      stop: async () => { calls.recStop++; return recorder.stop ? recorder.stop() : { size: 10 } }
+      stop: async () => { calls.recStop++; return recorder.stop ? recorder.stop() : { size: 10 } },
+      cancel: () => { calls.recCancel++ }
     }),
     useTts: () => ({
       play: async (t) => { calls.play.push(t) },
@@ -209,12 +210,40 @@ test('麦克风授权期间只启动一次，收到停止操作时授权后立�
   assert.equal(c.phase.value, 'choosing')
 })
 
-test('录音中切页取消：停止录音并回到待机', async () => {
+test('录音中切页取消：丢弃录音并回到待机', async () => {
   const { c, calls } = setup()
   await c.startRecording()
   c.cancel()
-  assert.equal(calls.recStop, 1)
+  assert.equal(calls.recCancel, 1)
+  assert.equal(calls.recStop, 0)
   assert.equal(c.phase.value, 'idle')
+})
+
+test('关闭再重开豆豆后，旧授权返回不会停止新录音', async () => {
+  const first = deferred()
+  const second = deferred()
+  const starts = [first, second]
+  const { c, calls } = setup({ recorder: { start: () => starts.shift().promise } })
+  const abandoned = c.startRecording()
+  c.closePanel()
+  await c.openPanel()
+  const active = c.startRecording()
+  second.resolve()
+  await active
+  first.resolve()
+  await abandoned
+  assert.equal(calls.recCancel, 1)
+  assert.equal(calls.recStop, 0)
+  assert.equal(c.phase.value, 'recording')
+})
+
+test('打字开启新回合时丢弃正在采集的音频', async () => {
+  const { c, calls } = setup()
+  await c.startRecording()
+  await c.submitText('我想看水果')
+  assert.equal(calls.recCancel, 1)
+  assert.equal(calls.recStop, 0)
+  assert.equal(c.phase.value, 'choosing')
 })
 
 test('文本超过 100 字截断，空文本不请求', async () => {

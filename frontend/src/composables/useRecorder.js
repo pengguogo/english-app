@@ -6,7 +6,7 @@
  * @author english-app
  * @since 2026-07-20
  */
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 
 // ===== WAV 编码常量(百度语音评测要求:16kHz / 16bit / mono)=====
 const WAV_SAMPLE_RATE = 16000
@@ -20,109 +20,120 @@ const WAV_HEADER_SIZE = 44
  * 手动编码为符合后端要求的 WAV Blob。
  * @return {{isRecording: import('vue').Ref<boolean>,
  *           start: () => Promise<void>,
- *           stop: () => Promise<Blob|null>}}
+ *           stop: () => Promise<Blob|null>,
+ *           cancel: () => void}}
  */
 export function useRecorder() {
   // 录音状态(响应式),供组件绑定按钮样式与文案
   const isRecording = ref(false)
-  let mediaRecorder = null
-  // 音频数据块暂存区,stop 时合并编码
-  let audioChunks = []
-  // 专用于解码的 AudioContext(采样率锁定为 16kHz)
-  let audioContext = null
+  let current = null
 
   /**
    * 启动录音:申请麦克风权限并开始采集。
-   * 注意:此处仅注册 ondataavailable,onstop 的编码逻辑由 stop() 接管,
-   *       避免参考实现中 start/stop 重复绑定 onstop 造成的死代码。
-   * @return {Promise<void>}
-   * @throws {Error} 当用户拒绝麦克风权限或设备不可用时抛出
+   * 同一轮授权只发起一次，新一轮录音拥有独立的音轨和解码上下文。
    */
-  async function start() {
-    if (isRecording.value) return
-    // 指定采样率与声道数,从源头贴近目标格式;浏览器不保证完全遵从,
-    // 后续 decodeAudioData 会基于 AudioContext 的采样率做重采样兜底
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        sampleRate: WAV_SAMPLE_RATE,
-        channelCount: WAV_NUM_CHANNELS,
-        echoCancellation: true
+  function start() {
+    if (current) return current.started
+    const session = { chunks: [] }
+    current = session
+    session.started = openRecording(session)
+    return session.started
+  }
+
+  async function openRecording(session) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { sampleRate: WAV_SAMPLE_RATE, channelCount: WAV_NUM_CHANNELS, echoCancellation: true }
+      })
+      if (current !== session) {
+        stopTracks(stream)
+        return
       }
-    })
-    // AudioContext 采样率一经创建不可变,锁定 16kHz 以保证解码后采样率一致
-    audioContext = new AudioContext({ sampleRate: WAV_SAMPLE_RATE })
-    mediaRecorder = new MediaRecorder(stream)
-    audioChunks = []
 
-    // 仅绑定数据采集回调,录音停止逻辑统一在 stop() 中处理
-    mediaRecorder.ondataavailable = handleDataAvailable
-
-    mediaRecorder.start()
-    isRecording.value = true
+      session.stream = stream
+      // 浏览器采样可能与请求不同，解码时按 16 kHz 重采样。
+      session.context = new AudioContext({ sampleRate: WAV_SAMPLE_RATE })
+      session.recorder = new MediaRecorder(stream)
+      session.recorder.ondataavailable = ({ data }) => {
+        if (data.size > 0) session.chunks.push(data)
+      }
+      session.recorder.start()
+      isRecording.value = true
+    } catch (error) {
+      if (current !== session) return
+      release(session)
+      throw error
+    }
   }
 
   /**
-   * MediaRecorder 数据可用回调:收集非空数据块。
-   * @param {BlobEvent} e 浏览器抛出的数据事件
-   */
-  function handleDataAvailable(e) {
-    if (e.data.size > 0) audioChunks.push(e.data)
-  }
-
-  /**
-   * 停止录音并返回 WAV Blob。
-   * 通过覆盖 onstop 实现异步编码,编码失败时返回 null 由调用方提示用户。
+   * 结束当前采集，等最后一段数据到齐后编码。
    * @return {Promise<Blob|null>} 编码成功返回 WAV Blob,失败或未录音返回 null
    */
   function stop() {
+    const session = current
+    const recorder = session?.recorder
+    if (!recorder || session.resolveStop) return Promise.resolve(null)
     return new Promise((resolve) => {
-      // 未在录音状态直接返回 null,保证调用方幂等
-      if (!mediaRecorder || !isRecording.value) {
+      session.resolveStop = resolve
+      recorder.onstop = () => finishRecording(session)
+      try {
+        recorder.stop()
+      } catch (error) {
+        console.error('结束录音失败:', error)
         resolve(null)
-        return
+        release(session)
       }
-      // 在 stop 触发后执行编码,确保所有数据块已就绪
-      mediaRecorder.onstop = async () => {
-        try {
-          const wavBlob = await encodeChunksToWav()
-          resolve(wavBlob)
-        } catch (e) {
-          console.error('录音编码失败:', e)
-          resolve(null)
-        } finally {
-          cleanup()
-        }
-      }
-      mediaRecorder.stop()
     })
   }
 
-  /**
-   * 将采集到的 webm 数据块解码并编码为 WAV。
-   * @return {Promise<Blob>} WAV 格式 Blob
-   */
-  async function encodeChunksToWav() {
-    const blob = new Blob(audioChunks, { type: 'audio/webm' })
-    const arrayBuffer = await blob.arrayBuffer()
-    // decodeAudioData 会按 audioContext 的采样率(16kHz)重采样
-    const audioBuffer = await audioContext.decodeAudioData(arrayBuffer)
-    return encodeWav(audioBuffer)
+  async function finishRecording(session) {
+    const { context, chunks, resolveStop } = session
+    stopTracks(session.stream)
+    session.stream = null
+    try {
+      const blob = new Blob(chunks, { type: 'audio/webm' })
+      const audioBuffer = await context.decodeAudioData(await blob.arrayBuffer())
+      resolveStop(encodeWav(audioBuffer))
+    } catch (error) {
+      if (current === session) console.error('录音编码失败:', error)
+      resolveStop(null)
+    } finally {
+      release(session)
+    }
   }
 
-  /**
-   * 释放底层资源:停止麦克风轨道并关闭 AudioContext。
-   * 无论编码成功与否都必须执行,避免麦克风指示灯常亮与上下文泄漏。
-   */
-  function cleanup() {
-    if (mediaRecorder && mediaRecorder.stream) {
-      mediaRecorder.stream.getTracks().forEach((t) => t.stop())
-    }
-    if (audioContext) {
-      audioContext.close()
-      audioContext = null
-    }
-    isRecording.value = false
+  /** 取消时丢弃音频，授权请求仍在途时等设备返回后释放音轨。 */
+  function cancel() {
+    const session = current
+    if (!session) return
+    session.resolveStop?.(null)
+    release(session)
   }
+
+  function stopTracks(stream) {
+    stream?.getTracks().forEach(track => track.stop())
+  }
+
+  function release(session) {
+    stopTracks(session.stream)
+    session.stream = null
+    if (session.recorder) {
+      session.recorder.onstop = null
+      session.recorder.ondataavailable = null
+      session.recorder = null
+    }
+    if (session.context) {
+      void session.context.close().catch(() => {})
+      session.context = null
+    }
+    if (current === session) {
+      current = null
+      isRecording.value = false
+    }
+  }
+
+  onScopeDispose(cancel)
 
   /**
    * 将 AudioBuffer 编码为 WAV(16-bit PCM)Blob。
@@ -191,5 +202,5 @@ export function useRecorder() {
     }
   }
 
-  return { isRecording, start, stop }
+  return { isRecording, start, stop, cancel }
 }
